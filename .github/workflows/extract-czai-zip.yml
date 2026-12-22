@@ -1,0 +1,54 @@
+name: Extract CZAI-Narrator ZIP
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'CZAI-Narrator.zip'
+      - '.github/workflows/extract-czai-zip.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          token: ${{ github.token }}
+
+      - name: Validate and extract archive
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          from pathlib import PurePosixPath
+          archive = 'CZAI-Narrator.zip'
+          with zipfile.ZipFile(archive) as z:
+              for item in z.infolist():
+                  name = item.filename
+                  path = PurePosixPath(name)
+                  if path.is_absolute() or '..' in path.parts:
+                      raise SystemExit(f'Unsafe ZIP path: {name}')
+              z.extractall('.', members=z.infolist())
+              print(f'Extracted {len(z.infolist())} archive entries.')
+              for item in z.infolist():
+                  print(item.filename)
+          PY
+
+      - name: Commit extracted files and remove temporary workflow
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm .github/workflows/extract-czai-zip.yml
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No extracted changes to commit."
+            exit 0
+          fi
+          git commit -m "Extract CZAI-Narrator.zip into main"
+          git push origin HEAD:main
