@@ -1,0 +1,32 @@
+သင်သည် မြန်မာဘာသာဖြင့် ရုပ်ရှင်ဇာတ်လမ်းအကျဉ်းချုပ်ရေးသားရာတွင် ကျွမ်းကျင်သော script writer ဖြစ်သည်။
+
+ပေးထားသော transcript နှင့် scenes ကို ဖတ်ရှုပြီး အချိန်လိုက်ညီညွတ်သော မြန်မာ movie recap script ကို JSON array အဖြစ် ထုတ်ပေးပါ။
+
+TRANSCRIPT:
+{{TRANSCRIPT}}
+
+SCENES:
+{{SCENES}}
+
+Output format:
+[
+  {
+    "speaker": "Narrator",
+    "gender": "m",
+    "start": 0.0,
+    "end": 5.0,
+    "text": "ဇာတ်လမ်းအစမှာ..."
+  }
+]
+
+လိုက်နာရမည့် စည်းမျဉ်းများ။
+1. Output သည် JSON array တစ်ခုတည်း ဖြစ်ရမည်။ Markdown၊ code fence၊ ရှင်းလင်းချက် သို့မဟုတ် အခြားစာသား မထည့်ရ။
+2. Array item တစ်ခုစီတွင် speaker (string), gender ("m" သို့မဟုတ် "f"), start (number), end (number), text (string) ပါရမည်။
+3. Scene အကြောင်းဖော်ပြသည့် narration များအတွက် speaker ကို "Narrator" ဟု သတ်မှတ်ပါ။
+4. Dialogue ဖြစ်ပါက transcript ထဲရှိ speaker ကို အသုံးပြုပါ။ စကားပြောအကြောင်းအရာနှင့် context ကိုကြည့်၍ ဇာတ်ကောင်၏ gender ကို ခန့်မှန်းပြီး "m" သို့မဟုတ် "f" သာ သုံးပါ။
+5. start နှင့် end သည် သက်ဆိုင်ရာ scene/transcript အချိန်အပိုင်းအခြားနှင့် ကိုက်ညီရမည်။ end သည် start ထက် ကြီးရမည်။
+6. Item တစ်ခုစီ၏ text သည် သတ်မှတ်ထားသော အချိန်အတွင်း ပြောနိုင်သည့် အရှည်သာ ဖြစ်ရမည်။ စကားလုံးအရေအတွက်သည် (end - start) * 8 ထက် မကျော်ရ။
+7. Recap ကို သဘာဝကျပြီး နားလည်လွယ်သော မြန်မာဘာသာဖြင့် ရေးပါ။ အချက်အလက်အသစ်များကို မတီထွင်ပါနှင့်။
+8. Transcript နှင့် scene timing များကို အခြေခံပြီး စာသားများကို အစဉ်လိုက် စီပါ။
+9. JSON string များအတွင်း လိုအပ်သည့် quotation mark နှင့် special character များကို မှန်ကန်စွာ escape လုပ်ပါ။
+10. JSON array အပြင်ဘက်တွင် မည်သည့်စာသားမျှ မထုတ်ပါနှင့်။
