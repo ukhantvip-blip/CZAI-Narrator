@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../main.dart';
+import '../services/api_service.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -12,7 +15,18 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   String? _selectedFileName;
+  String? _selectedFilePath;
   bool _isPicking = false;
+
+  // Prepared for the upload flow. This helper is not called by the UI yet,
+  // so selecting a video does not make a backend/network request.
+  Future<String> uploadSelectedVideo(ApiService apiService) {
+    final path = _selectedFilePath;
+    if (path == null || path.isEmpty) {
+      throw StateError('Please select a video file first.');
+    }
+    return apiService.uploadVideo(File(path));
+  }
 
   Future<void> _pickVideo() async {
     setState(() => _isPicking = true);
@@ -23,7 +37,11 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       if (!mounted) return;
       if (result != null && result.files.isNotEmpty) {
-        setState(() => _selectedFileName = result.files.single.name);
+        final selected = result.files.single;
+        setState(() {
+          _selectedFileName = selected.name;
+          _selectedFilePath = selected.path;
+        });
       }
     } catch (_) {
       if (!mounted) return;
