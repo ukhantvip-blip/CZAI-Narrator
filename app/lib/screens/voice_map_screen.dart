@@ -1,10 +1,20 @@
 import 'package:flutter/material.dart';
 
-import '../main.dart';
+import '../services/api_service.dart';
 import '../services/nara_service.dart';
+import 'preview_screen.dart';
 
 class VoiceMapScreen extends StatefulWidget {
-  const VoiceMapScreen({super.key});
+  const VoiceMapScreen({
+    super.key,
+    required this.jobId,
+    required this.speakers,
+    required this.apiService,
+  });
+
+  final String jobId;
+  final List<Map<String, dynamic>> speakers;
+  final ApiService apiService;
 
   @override
   State<VoiceMapScreen> createState() => _VoiceMapScreenState();
@@ -12,14 +22,21 @@ class VoiceMapScreen extends StatefulWidget {
 
 class _VoiceMapScreenState extends State<VoiceMapScreen> {
   final NaraService _naraService = NaraService();
-
-  final Map<String, String> _assignments = {
-    'Speaker 1': 'Ko Banyar',
-    'Speaker 2': 'Shoon',
-    'Speaker 3': 'Htet Myat',
-  };
-
+  late final Map<String, Map<String, dynamic>> _assignments;
   String? _previewingSpeaker;
+  bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _assignments = {
+      for (final item in widget.speakers)
+        item['speaker'].toString(): {
+          'voice': item['voice']?.toString() ?? 'Ko Banyar',
+          'speed': (item['speed'] as num?)?.toDouble() ?? 1.0,
+        },
+    };
+  }
 
   @override
   void dispose() {
@@ -27,28 +44,52 @@ class _VoiceMapScreenState extends State<VoiceMapScreen> {
     super.dispose();
   }
 
-  Future<void> _previewVoice(String speaker, String voice) async {
+  Future<void> _previewVoice(String speaker) async {
+    final assignment = _assignments[speaker]!;
     setState(() => _previewingSpeaker = speaker);
     try {
       await _naraService.init();
       final path = await _naraService.synthesize(
         text: 'မင်္ဂလာပါ။ ဒါက CZAI အသံစမ်းသပ်မှု ဖြစ်ပါတယ်။',
-        voice: voice,
+        voice: assignment['voice'] as String,
+        speed: assignment['speed'] as double,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Preview file ready: ' + path),
-          duration: const Duration(seconds: 3),
+        SnackBar(content: Text('Local preview audio created: $path')),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Voice preview failed: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _previewingSpeaker = null);
+    }
+  }
+
+  Future<void> _confirmVoices() async {
+    setState(() => _submitting = true);
+    try {
+      await widget.apiService.submitVoices(widget.jobId, _assignments);
+      if (!mounted) return;
+      await Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => PreviewScreen(
+            jobId: widget.jobId,
+            apiService: widget.apiService,
+          ),
         ),
       );
     } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Voice preview failed: ' + error.toString())),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not submit voices: $error')),
+        );
+      }
     } finally {
-      if (mounted) setState(() => _previewingSpeaker = null);
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
@@ -62,22 +103,18 @@ class _VoiceMapScreenState extends State<VoiceMapScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                'Choose a voice for each speaker',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
+              Text('Choose a voice for each speaker',
+                  style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 8),
-              Text(
-                'Preview uses the Android Nara engine when available; '
-                'otherwise it creates a local mock WAV file.',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-              const SizedBox(height: 20),
+              const Text('Suggested voices are preselected. You can change the voice and speed.'),
+              const SizedBox(height: 16),
               Expanded(
                 child: ListView(
-                  children: _assignments.keys.map((speaker) {
-                    final voice = _assignments[speaker]!;
-                    final isPreviewing = _previewingSpeaker == speaker;
+                  children: widget.speakers.map((speakerData) {
+                    final speaker = speakerData['speaker'].toString();
+                    final assignment = _assignments[speaker]!;
+                    final voice = assignment['voice'] as String;
+                    final speed = assignment['speed'] as double;
                     return Card(
                       margin: const EdgeInsets.only(bottom: 12),
                       child: Padding(
@@ -85,46 +122,37 @@ class _VoiceMapScreenState extends State<VoiceMapScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              speaker,
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
+                            Text(speaker,
+                                style: Theme.of(context).textTheme.titleMedium),
+                            Text('Gender: ${speakerData['gender'] ?? 'unknown'}'),
                             const SizedBox(height: 12),
                             DropdownButtonFormField<String>(
                               value: voice,
-                              decoration: const InputDecoration(
-                                labelText: 'Nara voice',
-                              ),
-                              items: NaraService.supportedVoices
-                                  .map(
-                                    (item) => DropdownMenuItem(
-                                      value: item,
-                                      child: Text(item),
-                                    ),
-                                  )
-                                  .toList(),
-                              onChanged: (selectedVoice) {
-                                if (selectedVoice == null) return;
-                                setState(
-                                  () => _assignments[speaker] = selectedVoice,
-                                );
+                              decoration: const InputDecoration(labelText: 'Nara voice'),
+                              items: NaraService.supportedVoices.map((item) =>
+                                DropdownMenuItem(value: item, child: Text(item))).toList(),
+                              onChanged: _submitting ? null : (value) {
+                                if (value != null) setState(() => assignment['voice'] = value);
                               },
                             ),
                             const SizedBox(height: 8),
+                            DropdownButtonFormField<double>(
+                              value: speed,
+                              decoration: const InputDecoration(labelText: 'Speech speed'),
+                              items: const [0.8, 0.9, 1.0, 1.1, 1.2].map((value) =>
+                                DropdownMenuItem(value: value, child: Text('${value}x'))).toList(),
+                              onChanged: _submitting ? null : (value) {
+                                if (value != null) setState(() => assignment['speed'] = value);
+                              },
+                            ),
                             Align(
                               alignment: Alignment.centerRight,
                               child: OutlinedButton.icon(
-                                onPressed: _previewingSpeaker == null
-                                    ? () => _previewVoice(speaker, voice)
-                                    : null,
-                                icon: isPreviewing
-                                    ? const SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      )
+                                onPressed: _previewingSpeaker == null && !_submitting
+                                    ? () => _previewVoice(speaker) : null,
+                                icon: _previewingSpeaker == speaker
+                                    ? const SizedBox(width: 16, height: 16,
+                                        child: CircularProgressIndicator(strokeWidth: 2))
                                     : const Icon(Icons.play_arrow),
                                 label: const Text('Preview'),
                               ),
@@ -137,13 +165,10 @@ class _VoiceMapScreenState extends State<VoiceMapScreen> {
                 ),
               ),
               FilledButton(
-                onPressed: () => Navigator.pushNamed(
-                  context,
-                  CzaiApp.previewRoute,
-                ),
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 14),
-                  child: Text('Next'),
+                onPressed: _submitting ? null : _confirmVoices,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Text(_submitting ? 'Submitting…' : 'Confirm voices and render'),
                 ),
               ),
             ],

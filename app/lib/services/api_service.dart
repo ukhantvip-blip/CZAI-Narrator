@@ -4,9 +4,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
-/// HTTP client for CZAI recap jobs.
-///
-/// No requests are made until one of the methods is explicitly called.
+/// HTTP client for CZAI recap jobs. No request is made until a method is called.
 class ApiService {
   ApiService({
     String baseUrl = defaultBaseUrl,
@@ -18,7 +16,6 @@ class ApiService {
         _client = client ?? http.Client();
 
   static const String defaultBaseUrl = 'http://10.0.2.2:8000';
-
   final String baseUrl;
   final http.Client _client;
   final Duration pollInterval;
@@ -35,33 +32,25 @@ class ApiService {
 
   Uri _endpoint(String path) => Uri.parse('$baseUrl$path');
 
-  /// Uploads a local video and returns the queued recap job ID.
   Future<String> uploadVideo(File file) async {
     if (!await file.exists()) {
       throw ApiServiceException('Video file does not exist: ${file.path}');
     }
-
     final request = http.MultipartRequest('POST', _endpoint('/api/recap'))
       ..files.add(await http.MultipartFile.fromPath('video', file.path));
-
     try {
       final streamed = await _client.send(request).timeout(requestTimeout);
-      final response = await http.Response.fromStream(streamed)
-          .timeout(requestTimeout);
+      final response = await http.Response.fromStream(streamed).timeout(requestTimeout);
       if (response.statusCode != 200) {
         throw ApiServiceException(
-          'Video upload failed (HTTP ${response.statusCode}): '
-          '${_responseMessage(response.body)}',
+          'Video upload failed (HTTP ${response.statusCode}): ${_responseMessage(response.body)}',
           statusCode: response.statusCode,
         );
       }
-
-      final Map<String, dynamic> data = _decodeObject(response.body);
+      final data = _decodeObject(response.body);
       final jobId = data['job_id'];
       if (jobId is! String || jobId.isEmpty) {
-        throw const ApiServiceException(
-          'Video upload response did not contain a valid job_id.',
-        );
+        throw const ApiServiceException('Upload response did not contain a valid job_id.');
       }
       return jobId;
     } on ApiServiceException {
@@ -71,88 +60,108 @@ class ApiService {
     }
   }
 
-  /// Polls until the job is done or errored, with a bounded number of attempts.
-  Future<Map<String, dynamic>> pollJob(String jobId) async {
-    if (jobId.trim().isEmpty) {
-      throw ArgumentError.value(jobId, 'jobId', 'Job ID cannot be empty.');
-    }
-    if (maxPollAttempts < 1) {
-      throw ArgumentError.value(
-        maxPollAttempts,
-        'maxPollAttempts',
-        'Must be at least 1.',
+  Future<Map<String, dynamic>> getJobStatus(String jobId) async {
+    final response = await _client
+        .get(_endpoint('/api/recap/${Uri.encodeComponent(jobId)}'))
+        .timeout(requestTimeout);
+    if (response.statusCode != 200) {
+      throw ApiServiceException(
+        'Job status request failed (HTTP ${response.statusCode}): ${_responseMessage(response.body)}',
+        statusCode: response.statusCode,
       );
     }
+    return _decodeObject(response.body);
+  }
 
+  /// Polls until the analysis stage pauses for user voice selection.
+  Future<Map<String, dynamic>> waitForAwaitingVoices(String jobId) async {
     for (var attempt = 0; attempt < maxPollAttempts; attempt++) {
       if (attempt > 0 && pollInterval > Duration.zero) {
         await Future<void>.delayed(pollInterval);
       }
-
-      try {
-        final response = await _client
-            .get(_endpoint('/api/recap/${Uri.encodeComponent(jobId)}'))
-            .timeout(requestTimeout);
-        if (response.statusCode != 200) {
-          throw ApiServiceException(
-            'Job status request failed (HTTP ${response.statusCode}): '
-            '${_responseMessage(response.body)}',
-            statusCode: response.statusCode,
-          );
-        }
-
-        final data = _decodeObject(response.body);
-        final status = data['status'];
-        if (status == 'done' || status == 'error') {
-          return data;
-        }
-      } on ApiServiceException {
-        rethrow;
-      } on Exception catch (error) {
-        throw ApiServiceException('Job polling failed: $error');
+      final status = await getJobStatus(jobId);
+      if (status['status'] == 'awaiting_voices' || status['status'] == 'error') {
+        return status;
       }
+      if (status['status'] == 'done') return status;
     }
-
-    throw TimeoutException(
-      'Recap job $jobId did not finish after $maxPollAttempts attempts.',
-    );
+    throw TimeoutException('Job $jobId did not become ready for voice selection.');
   }
 
-  /// Downloads a result video to [savePath] and returns the saved file.
-  ///
-  /// [url] may be an absolute URL or a path relative to [baseUrl].
+  /// Polls until the render stage reaches done/error.
+  Future<Map<String, dynamic>> pollJob(String jobId) async {
+    for (var attempt = 0; attempt < maxPollAttempts; attempt++) {
+      if (attempt > 0 && pollInterval > Duration.zero) {
+        await Future<void>.delayed(pollInterval);
+      }
+      final status = await getJobStatus(jobId);
+      if (status['status'] == 'done' || status['status'] == 'error') return status;
+    }
+    throw TimeoutException('Recap job $jobId did not finish after $maxPollAttempts attempts.');
+  }
+
+  Future<List<Map<String, dynamic>>> getSpeakers(String jobId) async {
+    final response = await _client
+        .get(_endpoint('/api/recap/${Uri.encodeComponent(jobId)}/speakers'))
+        .timeout(requestTimeout);
+    if (response.statusCode != 200) {
+      throw ApiServiceException(
+        'Speaker request failed (HTTP ${response.statusCode}): ${_responseMessage(response.body)}',
+        statusCode: response.statusCode,
+      );
+    }
+    final data = _decodeObject(response.body);
+    final items = data['speakers'];
+    if (items is! List) throw const ApiServiceException('Speaker response is invalid.');
+    return items.map((item) {
+      if (item is! Map) throw const ApiServiceException('Invalid speaker entry.');
+      return Map<String, dynamic>.from(item);
+    }).toList();
+  }
+
+  Future<void> submitVoices(
+    String jobId,
+    Map<String, Map<String, dynamic>> voices,
+  ) async {
+    final response = await _client
+        .post(
+          _endpoint('/api/recap/${Uri.encodeComponent(jobId)}/voices'),
+          headers: {'content-type': 'application/json'},
+          body: jsonEncode(voices),
+        )
+        .timeout(requestTimeout);
+    if (response.statusCode != 200) {
+      throw ApiServiceException(
+        'Voice submission failed (HTTP ${response.statusCode}): ${_responseMessage(response.body)}',
+        statusCode: response.statusCode,
+      );
+    }
+  }
+
   Future<File> downloadResult(String url, String savePath) async {
     if (url.trim().isEmpty) {
       throw ArgumentError.value(url, 'url', 'Download URL cannot be empty.');
     }
-
     final uri = Uri.parse(url);
     final downloadUri = uri.hasScheme ? uri : Uri.parse(baseUrl).resolve(url);
     File? output;
     try {
-      final response =
-          await _client.get(downloadUri).timeout(requestTimeout);
+      final response = await _client.get(downloadUri).timeout(requestTimeout);
       if (response.statusCode != 200) {
         throw ApiServiceException(
-          'Video download failed (HTTP ${response.statusCode}): '
-          '${_responseMessage(response.body)}',
+          'Video download failed (HTTP ${response.statusCode}): ${_responseMessage(response.body)}',
           statusCode: response.statusCode,
         );
       }
-
       output = File(savePath);
       await output.parent.create(recursive: true);
       await output.writeAsBytes(response.bodyBytes, flush: true);
       return output;
     } on ApiServiceException {
-      if (output != null && await output.exists()) {
-        await output.delete();
-      }
+      if (output != null && await output.exists()) await output.delete();
       rethrow;
     } on Exception catch (error) {
-      if (output != null && await output.exists()) {
-        await output.delete();
-      }
+      if (output != null && await output.exists()) await output.delete();
       throw ApiServiceException('Video download failed: $error');
     }
   }
@@ -171,11 +180,9 @@ class ApiService {
     if (body.isEmpty) return 'No error details provided.';
     try {
       final decoded = jsonDecode(body);
-      if (decoded is Map && decoded['detail'] != null) {
-        return decoded['detail'].toString();
-      }
+      if (decoded is Map && decoded['detail'] != null) return decoded['detail'].toString();
     } on FormatException {
-      // Use the plain response body below.
+      // Fall through to the raw response body.
     }
     return body;
   }
@@ -183,10 +190,8 @@ class ApiService {
 
 class ApiServiceException implements Exception {
   const ApiServiceException(this.message, {this.statusCode});
-
   final String message;
   final int? statusCode;
-
   @override
   String toString() => message;
 }

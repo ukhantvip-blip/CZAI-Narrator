@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'screens/home_screen.dart';
-import 'screens/preview_screen.dart';
 import 'screens/settings_screen.dart';
-import 'screens/voice_map_screen.dart';
 
 void main() {
   runApp(const CzaiApp());
@@ -11,11 +9,6 @@ void main() {
 
 class CzaiApp extends StatelessWidget {
   const CzaiApp({super.key});
-
-  static const String homeRoute = '/';
-  static const String voiceMapRoute = '/voice-map';
-  static const String previewRoute = '/preview';
-  static const String settingsRoute = '/settings';
 
   @override
   Widget build(BuildContext context) {
@@ -40,12 +33,9 @@ class CzaiApp extends StatelessWidget {
           border: OutlineInputBorder(),
         ),
       ),
-      initialRoute: homeRoute,
+      home: const HomeScreen(),
       routes: {
-        homeRoute: (_) => const HomeScreen(),
-        voiceMapRoute: (_) => const VoiceMapScreen(),
-        previewRoute: (_) => const PreviewScreen(),
-        settingsRoute: (_) => const SettingsScreen(),
+        '/settings': (_) => const SettingsScreen(),
       },
     );
   }
