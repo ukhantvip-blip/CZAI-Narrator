@@ -1,4 +1,4 @@
-"""Audio extraction and scene detection utilities for video files."""
+"""Audio extraction, scene detection, and diarization utilities."""
 
 import os
 import subprocess
@@ -91,4 +91,56 @@ def detect_scenes(video_path: str, threshold: float = 27.0) -> list[dict]:
     return [
         {"start": start.get_seconds(), "end": end.get_seconds()}
         for start, end in scene_manager.get_scene_list()
+    ]
+
+
+def diarize_and_transcribe(video_path: str) -> list[dict]:
+    """Transcribe Burmese speech and assign speaker labels using pyannote.
+
+    WhisperX and its models are loaded only when this function is called.
+    HF_TOKEN must be present in the environment for pyannote access.
+    """
+    import torch
+    import whisperx
+
+    hf_token = os.environ.get("HF_TOKEN")
+    if not hf_token:
+        raise RuntimeError("HF_TOKEN environment variable is required for speaker diarization")
+
+    use_cuda = torch.cuda.is_available()
+    device = "cuda" if use_cuda else "cpu"
+    compute_type = "float16" if use_cuda else "int8"
+
+    audio = whisperx.load_audio(video_path)
+    model = whisperx.load_model(
+        "large-v3-turbo",
+        device,
+        compute_type=compute_type,
+        language=None,
+    )
+
+    # Try Burmese explicitly first. If that fails or yields no speech segments,
+    # retry without a language hint so WhisperX can detect the language.
+    try:
+        transcription = model.transcribe(audio, batch_size=16, language="my")
+        if not transcription.get("segments"):
+            raise RuntimeError("Burmese transcription returned no segments; retrying language detection")
+    except Exception:
+        transcription = model.transcribe(audio, batch_size=16, language=None)
+
+    diarization_pipeline = whisperx.DiarizationPipeline(
+        use_auth_token=hf_token,
+        device=device,
+    )
+    diarization = diarization_pipeline(audio)
+    aligned_result = whisperx.assign_word_speakers(diarization, transcription)
+
+    return [
+        {
+            "start": float(segment["start"]),
+            "end": float(segment["end"]),
+            "speaker": str(segment.get("speaker") or "UNKNOWN"),
+            "text": str(segment.get("text", "")).strip(),
+        }
+        for segment in aligned_result.get("segments", [])
     ]

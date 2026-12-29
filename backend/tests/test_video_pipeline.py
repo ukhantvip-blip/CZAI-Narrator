@@ -2,10 +2,15 @@
 
 import os
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
-from backend.services.video_pipeline import detect_scenes, extract_audio
+from backend.services.video_pipeline import (
+    detect_scenes,
+    diarize_and_transcribe,
+    extract_audio,
+)
 
 
 @pytest.fixture
@@ -115,3 +120,65 @@ def test_detect_scenes_returns_seconds(test_video):
         assert isinstance(scene["end"], float)
         assert scene["start"] >= 0
         assert scene["end"] >= scene["start"]
+
+
+def test_diarize_and_transcribe_mocks_whisperx_and_pyannote(monkeypatch):
+    """Exercise diarization output without loading models or using the network."""
+    import sys
+
+    monkeypatch.setenv("HF_TOKEN", "offline-test-token")
+
+    class FakeWhisperModel:
+        def transcribe(self, audio, batch_size, language):
+            assert audio == "fake-audio"
+            assert batch_size == 16
+            assert language == "my"
+            return {
+                "language": "my",
+                "segments": [
+                    {"start": 0.25, "end": 1.75, "text": "မင်္ဂလာပါ"}
+                ],
+            }
+
+    class FakeDiarizationPipeline:
+        def __init__(self, use_auth_token, device):
+            assert use_auth_token == "offline-test-token"
+            assert device == "cpu"
+
+        def __call__(self, audio):
+            assert audio == "fake-audio"
+            return "fake-diarization"
+
+    fake_whisperx = SimpleNamespace(
+        load_audio=lambda path: "fake-audio",
+        load_model=lambda name, device, compute_type, language: FakeWhisperModel(),
+        DiarizationPipeline=FakeDiarizationPipeline,
+        assign_word_speakers=lambda diarization, result: {
+            "segments": [
+                {
+                    "start": 0.25,
+                    "end": 1.75,
+                    "speaker": "SPEAKER_00",
+                    "text": "မင်္ဂလာပါ",
+                }
+            ]
+        },
+    )
+    fake_torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
+    monkeypatch.setitem(sys.modules, "whisperx", fake_whisperx)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+
+    result = diarize_and_transcribe("mock-video.mp4")
+
+    assert result == [
+        {
+            "start": 0.25,
+            "end": 1.75,
+            "speaker": "SPEAKER_00",
+            "text": "မင်္ဂလာပါ",
+        }
+    ]
+    assert isinstance(result[0]["start"], float)
+    assert isinstance(result[0]["end"], float)
+    assert isinstance(result[0]["speaker"], str)
+    assert isinstance(result[0]["text"], str)
