@@ -1,0 +1,23 @@
+# Flutter/Dart
+.dart_tool/
+.packages
+.pub/
+.pub-cache/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+.metadata
+*.lock
+# Android / IntelliJ
+android/.gradle/
+android/local.properties
+.idea/
+*.iml
+# iOS / Xcode
+ios/Flutter/.last_build_id
+ios/Pods/
+ios/.symlinks/
+ios/Flutter/Generated.xcconfig
+ios/Flutter/flutter_export_environment.sh
+# Generated files
+**/generated_plugin_registrant.dart
